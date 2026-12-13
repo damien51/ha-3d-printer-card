@@ -2,12 +2,13 @@
 // Styles
 // ---------------------------------------------------------------------------
 import { ICONS } from "./core.js";
-import { BRANDS, DEFAULT_COLLAPSED, FANS, JOB_PHASES, PHASE_CLASS, RING_ANIM, SECTIONS } from "./integrations.js";
+import { brandOf, CREALITY_SPEEDS, DEFAULT_COLLAPSED, FANS, JOB_PHASES, PHASE_CLASS, RING_ANIM, SECTIONS } from "./integrations.js";
 import { ago, clamp, esc, filamentColor, fmtClock, fmtHours, fmtNum, fmtTemp, fmtUnit, hoursOf, intlLocale, num, pretty, svgIcon, t, valid } from "./helpers.js";
-import { findPrinter, phaseOf, resolve } from "./registry-based-resolution.js";
+import { findPrinter, phaseOf, resolve, trayState } from "./registry-based-resolution.js";
 import { BADGES, printerSvg, ringSvg, spoolSvg } from "./printer-picture.js";
 import { bannerPrinterSvg, isNight, workshopSvg } from "./header-illustration.js";
 import { bambuModel, bannerModelSvg, modelPart, modelStageSvg, OPEN_MODELS } from "./model-picture.js";
+import { crealityModel } from "./creality-picture.js";
 import { rcMorph } from "./in-place-redraw.js";
 
 export const BASE_STYLE = `
@@ -34,7 +35,7 @@ export const BASE_STYLE = `
   .bar > div { height: 100%; border-radius: 3px; background: var(--c, var(--pc-ok)); transition: width .6s ease; }
   .header { display: flex; align-items: center; gap: 10px; padding: 12px 12px 0; }
   .logo { width: 40px; height: 40px; object-fit: contain; flex: none; }
-  a.logo-link { display: flex; flex: none; }
+  .logo-link { display: flex; flex: none; }
   .type-icon { position: relative; width: 40px; height: 40px; border-radius: 50%; align-items: center; justify-content: center;
                --pc-tint: var(--c, var(--pc-accent)); background: color-mix(in srgb, var(--pc-tint) 16%, transparent); transition: background-color .3s ease; }
   .type-icon .icon.type { width: 24px; height: 24px; fill: var(--pc-accent); transition: fill .3s ease; }
@@ -649,7 +650,13 @@ export class PrinterBase extends HTMLElement {
     if (!h || !this._config) return null;
     const { dev } = findPrinter(h, this._config);
     if (!dev) return null;
-    const ids = [...Object.values(dev.e), ...dev.trays, ...dev.spools, ...dev.ams.flatMap((u) => [...Object.values(u.e), ...u.trays])];
+    const ids = [
+      ...Object.values(dev.e),
+      ...dev.trays,
+      ...dev.spools,
+      ...dev.ams.flatMap((u) => [...Object.values(u.e), ...u.trays]),
+      ...Object.values(dev.parts || {}).flatMap((p) => [p.color, p.percent]),
+    ].filter(Boolean);
     const phase = phaseOf(dev, h.states);
     const minute = JOB_PHASES.has(phase) || phase === "finished" ? Math.floor(Date.now() / 60000) : 0;
     return [h.entities, h.devices, h.language, h.locale, h.formatEntityState, h.themes?.darkMode, minute, ...ids.map((id) => h.states[id])];
@@ -784,6 +791,18 @@ export class PrinterBase extends HTMLElement {
 
   _s(id) {
     return id ? this._hass.states[id] : undefined;
+  }
+
+  // The entity a press on a temperature opens: the target to set (a number entity: Bambu Lab, Creality, Moonraker),
+  // else the temperature itself.
+  _tempEntity(dev, cur) {
+    const target = dev.e[`${cur}_target`];
+    return dev.e[`${cur}_set`] || (String(target).startsWith("number.") ? target : null) || dev.e[cur];
+  }
+
+  // A filament slot or external spool, read as a Bambu Lab tray whatever the integration (see trayState).
+  _tray(dev, id) {
+    return id ? trayState(this._hass.states, dev, id) : undefined;
   }
 
   _update() {
@@ -990,6 +1009,9 @@ export class PrinterBase extends HTMLElement {
     if (action === "speed" && entity && el.dataset.option) {
       return this._call("select", "select_option", { entity_id: entity, option: el.dataset.option });
     }
+    if (action === "speed" && entity && el.dataset.value) {
+      return this._call("number", "set_value", { entity_id: entity, value: Number(el.dataset.value) });
+    }
     if (action === "light" && entity) {
       return this._call(entity.split(".")[0], "toggle", { entity_id: entity });
     }
@@ -1071,7 +1093,9 @@ export class PrinterBase extends HTMLElement {
       const s = this._s(id);
       if (valid(s)) return String(s.state).replace(/\.(gcode|bgcode|3mf)(\.3mf)?$/i, "");
     }
-    return "";
+    // Creality: the file is an attribute of the print status (a path).
+    const file = dev.platform === "ha_creality_ws" ? this._s(dev.e.status)?.attributes?.file : null;
+    return file ? String(file).split("/").pop().replace(/\.(gcode|bgcode|3mf)(\.3mf)?$/i, "") : "";
   }
 
   // Error reported by the printer: the first Bambu Lab HMS message, or a generic text.
@@ -1081,19 +1105,29 @@ export class PrinterBase extends HTMLElement {
       const msg = Object.entries(hms.attributes || {}).find(([k, v]) => /-Error$/i.test(k) && typeof v === "string");
       return msg ? msg[1] : this._t("error_reported");
     }
+    // Creality: the filament ran out (the print waits for a new spool).
+    if (this._s(dev.e.runout)?.state === "runout") return this._t("filament_runout");
     if (this._s(dev.e.error)?.state === "on" || phase === "error" || phase === "failed") return this._t("error_reported");
     return "";
   }
 
   // Color of the drawn filament: the active Bambu Lab tray, else the accent color.
   _filament(dev) {
-    const trays = [...dev.ams.flatMap((u) => u.trays), ...dev.spools].map((id) => this._s(id));
+    const trays = [...dev.ams.flatMap((u) => u.trays), ...dev.spools].map((id) => this._tray(dev, id));
     const active = trays.find((s) => s?.attributes?.active && !s.attributes.empty);
     return filamentColor(active?.attributes?.color) || "var(--pc-accent)";
   }
 
+  // The brand's round icon: the printer, the integration's logo in a badge linking to its site (none for a printer
+  // built from its entities alone).
+  _brandIcon(b, cls, icon) {
+    const inner = `${b.logo ? imgTag(b.logo, `class="logo" alt="${esc(b.name)}"`) : ""}${svgIcon(icon, "type")}`;
+    if (!b.site) return `<span class="logo-link type-icon ${cls}" title="${esc(b.name)}">${inner}</span>`;
+    return `<a class="logo-link type-icon ${cls}" href="${b.site}" target="_blank" rel="noopener noreferrer" title="${esc(b.name)}">${inner}</a>`;
+  }
+
   _header(dev, phase) {
-    const b = BRANDS[dev.platform];
+    const b = brandOf(dev.platform);
     const cls = this._iconState(dev, phase);
     const label = this._t(`s_${phase}`);
     const status = this._s(dev.e.status) ? dev.e.status : dev.e.printer_state;
@@ -1101,7 +1135,7 @@ export class PrinterBase extends HTMLElement {
     const sub = this._fileName(dev) && (JOB_PHASES.has(phase) || phase === "finished") ? this._fileName(dev) : dev.model || b.name;
     return `
       <div class="header">
-        <a class="logo-link type-icon ${cls}" href="${b.site}" target="_blank" rel="noopener noreferrer" title="${esc(b.name)}">${imgTag(b.logo, `class="logo" alt="${esc(b.name)}"`)}${svgIcon(ICONS.printer, "type")}</a>
+        ${this._brandIcon(b, cls, ICONS.printer)}
         <div class="titles">
           <div class="tline">
             <div class="name">${esc(this._config.title || dev.name)}</div>
@@ -1128,7 +1162,7 @@ export class PrinterBase extends HTMLElement {
         <svg class="scene" viewBox="0 0 200 80" preserveAspectRatio="xMaxYMax slice" aria-hidden="true" focusable="false">${workshopSvg(night)}${this._bannerPrinter(dev, phase, pct)}</svg>
         <div class="ground"></div>
         <div class="htext">
-          <a class="logo-link type-icon ${cls}" href="${b.site}" target="_blank" rel="noopener noreferrer" title="${esc(b.name)}">${imgTag(b.logo, `class="logo" alt="${esc(b.name)}"`)}${svgIcon(ICONS.printer_3d, "type")}</a>
+          ${this._brandIcon(b, cls, ICONS.printer_3d)}
           <div class="titles">
             <div class="tline">
               <div class="name">${esc(this._config.title || dev.name)}</div>
@@ -1163,11 +1197,14 @@ export class PrinterBase extends HTMLElement {
     };
   }
 
-  // The Bambu Lab model the card draws (A1, A1 mini, P1P, P1S, X1, H2D), null for any other printer or with
-  // `printer_picture: drawn` (the generic drawn printer).
+  // The model the card draws (Bambu Lab: A1, A1 mini, P1P, P1S, X1, H2D; Creality: K1, K1C, K1 SE, K1 Max, K2, K2 Pro,
+  // K2 Plus, Ender-3 V3, V3 KE, V3 Plus, Hi), null for any other printer or with `printer_picture: drawn` (the generic
+  // drawn printer).
   _modelKind(dev) {
-    if (this._config.printer_picture === "drawn" || dev.platform !== "bambu_lab") return null;
-    return bambuModel(dev.model);
+    if (this._config.printer_picture === "drawn") return null;
+    if (dev.platform === "bambu_lab") return bambuModel(dev.model);
+    if (dev.platform === "ha_creality_ws") return crealityModel(dev.model);
+    return null;
   }
 
   // Whether the body shows the big progress (hero): always on the full card, only expanded on the mini card.
@@ -1197,7 +1234,7 @@ export class PrinterBase extends HTMLElement {
 
   _accentStyle(dev) {
     const dark = this._hass.themes?.darkMode;
-    return `:host { --pc-accent: ${BRANDS[dev.platform].accent}; --pc-filament: ${this._filament(dev)}; } ${THEME_STYLE[dark ? "dark" : "light"]}`;
+    return `:host { --pc-accent: ${brandOf(dev.platform).accent}; --pc-filament: ${this._filament(dev)}; } ${THEME_STYLE[dark ? "dark" : "light"]}`;
   }
 
   // The job buttons of the phase: Pause and Stop while printing, Resume and Stop while paused.
@@ -1443,7 +1480,7 @@ export class PrinterCard extends PrinterBase {
       if (!s) return null;
       const tv = num(this._s(dev.e[target]));
       const side = cur === "nozzle_left" ? "L " : cur === "nozzle_right" ? "R " : "";
-      return { key: cur, id: dev.e[cur], side, text: fmtTemp(s, locale), sub: tv !== null && tv > 0 ? `/ ${fmtTemp(this._s(dev.e[target]), locale)}` : "" };
+      return { key: cur, id: this._tempEntity(dev, cur), side, text: fmtTemp(s, locale), sub: tv !== null && tv > 0 ? `/ ${fmtTemp(this._s(dev.e[target]), locale)}` : "" };
     };
     const nozzles = (dev.e.nozzle ? [["nozzle", "nozzle_target"]] : [["nozzle_left", "nozzle_left_target"], ["nozzle_right", "nozzle_right_target"]]).map(([a, b]) => temp(a, b)).filter(Boolean);
     const bed = temp("bed", "bed_target");
@@ -1499,12 +1536,15 @@ export class PrinterCard extends PrinterBase {
   _amsSlots(dev, kind) {
     if (!dev.ams.length) return null;
     const active = (id) => {
-      const a = this._s(id)?.attributes;
+      const a = this._tray(dev, id)?.attributes;
       return !!a?.active && !a.empty;
     };
     const index = Math.max(0, dev.ams.findIndex((u) => u.trays.some(active)));
     const unit = dev.ams[index];
     const letter = String.fromCharCode(65 + index);
+    // Creality names a CFS slot by its box and a letter (1A…1D), Bambu Lab an AMS slot by a letter and a number (A1…A4).
+    const box = /^CFS (\d+)$/.exec(unit.name || "");
+    const slotLabel = (i) => (box ? `${box[1]}${String.fromCharCode(65 + i)}` : `${letter}${i + 1}`);
     // White label on a dark filament, dark on a light one; a mostly see-through filament shows the AMS's light window.
     const dark = (c) => {
       const hex = /^#([0-9a-f]{6})$/i.exec(c || "");
@@ -1514,11 +1554,11 @@ export class PrinterCard extends PrinterBase {
       return a >= 0.5 && 0.299 * r + 0.587 * g + 0.114 * b < 150;
     };
     const slots = unit.trays.slice(0, 4).map((id, i) => {
-      const a = this._s(id)?.attributes || {};
+      const a = this._tray(dev, id)?.attributes || {};
       const color = a.empty ? null : filamentColor(a.color);
-      return { color, colors: this._colors(a), label: `${letter}${i + 1}`, active: active(id), dark: dark(color) };
+      return { color, colors: this._colors(a), label: slotLabel(i), active: active(id), dark: dark(color) };
     });
-    const sp = dev.spools[0] && this._s(dev.spools[0]);
+    const sp = dev.spools[0] && this._tray(dev, dev.spools[0]);
     const ext = sp ? { color: sp.attributes?.empty ? null : filamentColor(sp.attributes?.color), active: active(dev.spools[0]) } : null;
     const lite = OPEN_MODELS.has(kind) || /lite/i.test(unit.model || "");
     return { unit, svg: { lite, slots, ext, drying: this._s(unit.e.drying)?.state === "on", more: dev.ams.length - 1 } };
@@ -1533,6 +1573,12 @@ export class PrinterCard extends PrinterBase {
   // The printer's fans: their speed, the icon turning faster with it; a press opens the fan (its controls) or its sensor.
   _fanTiles(dev) {
     const tiles = FANS.map(([label, sensor, fan]) => {
+      // A fan read in revolutions per minute (PrusaLink): its rpm, the icon turning at a steady pace.
+      const rpm = this._s(dev.e[sensor]);
+      if (rpm?.attributes?.unit_of_measurement === "rpm" && num(rpm) !== null) {
+        const v = num(rpm);
+        return this._tile(dev.e[sensor], ICONS.fan, this._t(label), `${esc(fmtNum(Math.round(v), this._locale(), 0))} rpm`, `fan${v > 0 ? " on" : ""}`, "", v > 0 ? "--spin:1s" : "");
+      }
       const pct = this._fanPct(dev, sensor, fan);
       if (pct === null) return "";
       const on = pct > 0;
@@ -1547,6 +1593,8 @@ export class PrinterCard extends PrinterBase {
     const v = num(this._s(dev.e[sensor]));
     if (v !== null) return v;
     const fs = this._s(dev.e[fan]);
+    // A fan set as a number (Moonraker): its value, in percent.
+    if (String(dev.e[fan]).startsWith("number.")) return num(fs);
     if (!fs || !["on", "off"].includes(fs.state)) return null;
     const p = Number(fs.attributes?.percentage);
     return fs.state === "off" ? 0 : Number.isFinite(p) ? p : 100;
@@ -1591,6 +1639,20 @@ export class PrinterCard extends PrinterBase {
     } else if (dev.platform === "bambu_lab" && valid(sensor) && PROFILES.includes(String(sensor.state).toLowerCase())) {
       options = PROFILES;
       current = sensor.state;
+    } else if (dev.e.speed_set && this._s(dev.e.speed_set)) {
+      // Creality: the speed mode is a percentage (number entity); a mode sets its percentage. The speed itself stays a tile.
+      const set = this._s(dev.e.speed_set);
+      const v = num(set);
+      options = Object.keys(CREALITY_SPEEDS);
+      current = options.find((o) => CREALITY_SPEEDS[o] === Math.round(v ?? -1)) ?? "";
+      editable = valid(set) && !this._offline();
+      const buttons = options.map((o) => {
+        const on = o === current;
+        const act = editable ? ` data-action="speed" data-entity="${esc(dev.e.speed_set)}" data-value="${CREALITY_SPEEDS[o]}"` : " disabled";
+        const label = this._t(`speed_${o}`);
+        return `<button class="sopt${on ? " on" : ""}"${act} aria-pressed="${on}" title="${esc(`${label} · ${CREALITY_SPEEDS[o]} %`)}">${esc(label)}</button>`;
+      });
+      return `<div class="speed-block"><div class="speed${editable ? "" : " ro"}" role="group" aria-label="${esc(this._t("speed"))}">${buttons.join("")}</div></div>`;
     } else return "";
     this._speedShown = true;
     const cur = String(current).toLowerCase();
@@ -1806,7 +1868,7 @@ export class PrinterCard extends PrinterBase {
       const tg = this._s(dev.e[target]);
       const tv = num(tg);
       const heating = tv !== null && tv > 0;
-      tiles.push(this._tile(dev.e[cur], icon, this._t(label), `${esc(fmtTemp(s, locale))}${heating ? ` <small>/ ${esc(fmtTemp(tg, locale))}</small>` : ""}`, heating ? "active" : ""));
+      tiles.push(this._tile(this._tempEntity(dev, cur), icon, this._t(label), `${esc(fmtTemp(s, locale))}${heating ? ` <small>/ ${esc(fmtTemp(tg, locale))}</small>` : ""}`, heating ? "active" : ""));
     }
     // The smart plug's power and current (power_entity's device, or `entities`).
     const w = num(this._s(dev.e.power_w));
@@ -1818,8 +1880,8 @@ export class PrinterCard extends PrinterBase {
 
   // One AMS slot or external spool: the spool drawn in its filament's color, as full as what is left, then the type,
   // the name and the percentage left. The slot in use is outlined; its spool turns while printing.
-  _slot(id) {
-    const s = this._s(id);
+  _slot(dev, id) {
+    const s = this._tray(dev, id);
     if (!s) return "";
     const a = s.attributes || {};
     const empty = a.empty === true || (!valid(s) && !a.type) || String(s.state).toLowerCase() === "empty";
@@ -1859,10 +1921,10 @@ export class PrinterCard extends PrinterBase {
         hum !== null ? `<span class="hum clickable" role="button" tabindex="0" data-entity="${esc(u.e.humidity)}" title="${esc(this._t("humidity"))}">${svgIcon(ICONS.humidity)}${Math.round(hum)} %</span>` : idx !== null ? `<span class="hum clickable" role="button" tabindex="0" data-entity="${esc(u.e.humidity_index)}" title="${esc(this._t("humidity"))}">${svgIcon(ICONS.humidity)}${Math.round(idx)}/5</span>` : "",
         valid(temp) ? `<span class="hum">${svgIcon(ICONS.thermometer)}${esc(fmtTemp(temp, locale))}</span>` : "",
       ].join("");
-      return `<div class="unit"><div class="unit-head"><span class="unit-name">${esc(u.name)}</span>${meta}</div><div class="slots">${u.trays.map((id) => this._slot(id)).join("")}</div>${this._gauges(u)}</div>`;
+      return `<div class="unit"><div class="unit-head"><span class="unit-name">${esc(u.name)}</span>${meta}</div><div class="slots">${u.trays.map((id) => this._slot(dev, id)).join("")}</div>${this._gauges(u)}</div>`;
     });
     if (dev.spools.length) {
-      units.push(`<div class="unit"><div class="unit-head"><span class="unit-name">${esc(this._t("external_spool"))}</span></div><div class="slots">${dev.spools.map((id) => this._slot(id)).join("")}</div></div>`);
+      units.push(`<div class="unit"><div class="unit-head"><span class="unit-name">${esc(this._t("external_spool"))}</span></div><div class="slots">${dev.spools.map((id) => this._slot(dev, id)).join("")}</div></div>`);
     }
     return units.length ? this._section("ams", ICONS.ams, this._t("ams"), `<div class="ams">${units.join("")}</div>`) : "";
   }
@@ -1890,6 +1952,9 @@ export class PrinterCard extends PrinterBase {
       const text = u === "%" && v !== null ? `${Math.round(v)} %` : u && v !== null ? `${fmtUnit(Math.round(v), "millimeter-per-second", locale)}` : this._fmtState(speed);
       tiles.push(this._tile(dev.e.speed, ICONS.speed, this._t("speed"), esc(u === "mm/s" || u === "%" || !u ? text : `${Math.round(v ?? 0)} ${u}`)));
     }
+    // The flow (PrusaLink, Creality): a press opens the flow to set when there is one.
+    const flow = num(this._s(dev.e.flow) || this._s(dev.e.flow_set));
+    if (flow !== null) tiles.push(this._tile(dev.e.flow_set || dev.e.flow, ICONS.flow, this._t("flow"), `${Math.round(flow)} %`));
     // The nozzle fitted (diameter and type) and the build plate.
     // On a dual-nozzle printer, the diameter of the nozzle in use.
     const side = this._s(dev.e.active_nozzle)?.state;
@@ -1900,6 +1965,9 @@ export class PrinterCard extends PrinterBase {
     if (nozzle) tiles.push(this._tile(dev.e.nozzle_type || diaId, ICONS.nozzle, this._t("nozzle"), esc(nozzle), "", nozzle));
     const plate = this._s(dev.e.bed_type);
     if (valid(plate)) tiles.push(this._tile(dev.e.bed_type, ICONS.bed, this._t("plate"), esc(this._fmtState(plate)), "", this._fmtState(plate)));
+    // Creality: the object being printed.
+    const obj = this._s(dev.e.object);
+    if (JOB_PHASES.has(phase) && valid(obj) && obj.state !== "not_printing") tiles.push(this._tile(dev.e.object, ICONS.cube, this._t("current_object"), esc(obj.state), "", obj.state));
     const material = this._s(dev.e.material);
     if (valid(material)) tiles.push(this._tile(dev.e.material, ICONS.nozzle, this._t("material"), esc(material.state)));
     const file = this._s(dev.e.file);

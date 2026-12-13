@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Integrations
 // ---------------------------------------------------------------------------
-import { IMG_LOGO_BAMBU, IMG_LOGO_MOONRAKER, IMG_LOGO_OCTOPRINT, IMG_LOGO_PRUSALINK } from "./core.js";
+import { IMG_LOGO_BAMBU, IMG_LOGO_CREALITY, IMG_LOGO_MOONRAKER, IMG_LOGO_OCTOPRINT, IMG_LOGO_PRUSALINK } from "./core.js";
 
 // Brand of each supported integration (platform): name, site, logo and accent color of the buttons.
 export const BRANDS = {
@@ -9,7 +9,11 @@ export const BRANDS = {
   octoprint: { name: "OctoPrint", site: "https://octoprint.org", logo: IMG_LOGO_OCTOPRINT, accent: "#13a538" },
   moonraker: { name: "Moonraker", site: "https://moonraker.readthedocs.io", logo: IMG_LOGO_MOONRAKER, accent: "#d32f2f" },
   prusalink: { name: "PrusaLink", site: "https://www.prusa3d.com", logo: IMG_LOGO_PRUSALINK, accent: "#fa6831" },
+  ha_creality_ws: { name: "Creality", site: "https://www.creality.com", logo: IMG_LOGO_CREALITY, accent: "#5c9a24" },
 };
+// A printer built from the entities of the card's config alone (`entities`), whatever its integration: no logo.
+export const GENERIC_BRAND = { name: "3D printer", site: "", logo: "", accent: "var(--primary-color, #03a9f4)" };
+export const brandOf = (platform) => BRANDS[platform] || GENERIC_BRAND;
 
 // translation_key of an entity → what the card calls it. Bambu Lab trays and external spools share one
 // translation key per kind: they are collected in lists (see resolve).
@@ -79,6 +83,11 @@ export const KEYS = {
     drying: "drying",
     remaining_drying_time: "drying_left",
     drying_temperature: "drying_temp",
+    heatbreak_fan_speed: "fan_heatbreak",
+    // The targets that can be set (number entities): a press on the temperature opens them.
+    target_nozzle_temperature: "nozzle_set",
+    target_bed_temperature: "bed_set",
+    target_chamber_temperature: "chamber_set",
   },
   octoprint: { status: "status", file_name: "file" },
   moonraker: {},
@@ -99,7 +108,58 @@ export const KEYS = {
     continue_job: "continue",
     print_speed: "speed",
     material: "material",
+    print_flow: "flow",
+    fan_print: "fan_cooling",
+    fan_hotend: "fan_heatbreak",
   },
+  // Creality K1 / K2 / Hi / 3V3 over their local WebSocket. The CFS slots (three sensors each: filament, color,
+  // percent) are collected per box in resolve.
+  ha_creality_ws: {
+    print_status: "status",
+    print_progress: "progress",
+    print_left_time: "remaining",
+    print_job_time: "elapsed",
+    current_layer: "layer",
+    total_layers: "total_layers",
+    nozzle_temperature: "nozzle",
+    nozzle_target: "nozzle_target",
+    bed_temperature: "bed",
+    bed_target: "bed_target",
+    chamber_temperature: "chamber",
+    chamber_target: "chamber_target",
+    used_material_length: "length",
+    expected_material_weight: "weight",
+    real_time_speed: "speed",
+    // The speed as a percentage, used when the speed in mm/s (disabled by default) is not there (see resolve).
+    feedrate_pct: "speed_pct",
+    // The speed mode (silent / standard / sport / ludicrous, as a percentage) and the flow, both set from the card.
+    print_tuning_pct: "speed_set",
+    flowrate_pct: "flow",
+    flow_rate_pct: "flow_set",
+    filament_status: "runout",
+    current_object: "object",
+    printer_camera: "camera",
+    current_print_preview: "cover",
+    light: "light",
+    pause_print: "pause",
+    resume_print: "resume",
+    stop_print: "stop",
+    model_fan: "fanctl_cooling",
+    side_fan: "fanctl_aux",
+    case_fan: "fanctl_chamber",
+  },
+};
+
+// Creality CFS: translation key → [where, part] (box slot or external spool; filament, color or percent sensor).
+export const CREALITY_CFS = {
+  cfs_slot_filament: ["slot", "filament"],
+  cfs_slot_color: ["slot", "color"],
+  cfs_slot_percent: ["slot", "percent"],
+  cfs_ext_filament: ["ext", "filament"],
+  cfs_ext_color: ["ext", "color"],
+  cfs_ext_percent: ["ext", "percent"],
+  cfs_box_temp: ["box", "ams_temp"],
+  cfs_box_humidity: ["box", "humidity"],
 };
 
 // OctoPrint and Moonraker give most of their entities no translation key: they are told apart by their name (the
@@ -141,6 +201,10 @@ export const NAMES = {
     ["sensor", /(^| )filename$/, "file"],
     ["sensor", /filament used$/, "length"],
     ["sensor", /print speed$/, "speed"],
+    ["sensor", /print duration$/, "elapsed"],
+    // Klipper's part cooling fan ([fan]): named "Fan Speed" after the device's name only (other fans carry their own name).
+    ["sensor", /^fan speed$/, "fan_cooling"],
+    ["number", /^fan speed$/, "fanctl_cooling"],
     ["button", /pause print$/, "pause"],
     ["button", /resume print$/, "resume"],
     ["button", /cancel print$/, "stop"],
@@ -166,10 +230,16 @@ export const KEY_DOMAINS = {
   door: ["binary_sensor"],
   top_cover: ["binary_sensor"],
   drying: ["binary_sensor"],
-  fanctl_cooling: ["fan"],
-  fanctl_aux: ["fan"],
-  fanctl_chamber: ["fan"],
-  fanctl_exhaust: ["fan"],
+  fanctl_cooling: ["fan", "number"],
+  fanctl_aux: ["fan", "number"],
+  fanctl_chamber: ["fan", "number"],
+  fanctl_exhaust: ["fan", "number"],
+  nozzle_set: ["number"],
+  bed_set: ["number"],
+  chamber_set: ["number"],
+  speed_set: ["number"],
+  flow_set: ["number"],
+  fan_heatbreak: ["sensor"],
 };
 
 // The printer's fans: [name, speed sensor key, fan entity key] (the fan entity, when there is one, opens its controls).
@@ -178,7 +248,10 @@ export const FANS = [
   ["fan_aux", "fan_aux", "fanctl_aux"],
   ["fan_chamber", "fan_chamber", "fanctl_chamber"],
   ["fan_exhaust", "fan_exhaust", "fanctl_exhaust"],
+  ["fan_heatbreak", "fan_heatbreak", null],
 ];
+// Creality's speed modes and the speed (percentage) each one sets.
+export const CREALITY_SPEEDS = { silent: 50, standard: 100, sport: 130, ludicrous: 160 };
 
 // State of the status entity → phase of the printer, per integration.
 export const PHASES = {
@@ -206,7 +279,10 @@ export const PHASES = {
   },
   moonraker: { standby: "idle", printing: "printing", paused: "paused", complete: "finished", cancelled: "cancelled", error: "error" },
   prusalink: { idle: "idle", ready: "idle", busy: "preparing", printing: "printing", paused: "paused", finished: "finished", stopped: "cancelled", error: "error", attention: "attention" },
+  ha_creality_ws: { idle: "idle", printing: "printing", processing: "preparing", "self-testing": "preparing", paused: "paused", completed: "finished", stopped: "cancelled", error: "error", off: "offline" },
 };
+// A printer built from `entities` alone: the states of every supported integration, the first one winning.
+PHASES.generic = Object.assign({}, ...Object.values(PHASES).reverse(), { complete: "finished", completed: "finished", cancelled: "cancelled", standby: "idle", ready: "idle", offline: "offline" });
 // Moonraker's printer state (Klipper itself): used when there is no print state, and over it when Klipper is shut down
 // or in error (the print state then still shows the job it stopped).
 export const KLIPPER_PHASES = { ready: "idle", startup: "preparing", shutdown: "offline", error: "error" };

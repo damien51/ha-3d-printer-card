@@ -1,5 +1,5 @@
 // Mock Home Assistant registries and states shaped like the Bambu Lab (an X1 Carbon with its AMS), OctoPrint,
-// Moonraker (a Klipper printer) and PrusaLink integrations, used by the tests and to render the screenshots.
+// Moonraker (a Klipper printer), PrusaLink and Creality integrations, used by the tests and to render the screenshots.
 // Every time is relative to NOW, the moment the screenshot harness freezes the page clock at, so the captures do not
 // change from one run to the next. Names are neutral.
 export const NOW = Date.parse("2026-06-12T13:05:00Z");
@@ -55,6 +55,9 @@ bambu("sensor.x1_carbon_wi_fi_signal", "wifi_signal", "-52", { unit_of_measureme
 bambu("binary_sensor.x1_carbon_online", "online", "on", { device_class: "connectivity" });
 bambu("binary_sensor.x1_carbon_door", "door_open", "off", { device_class: "door" });
 bambu("sensor.x1_carbon_cooling_fan", "cooling_fan_speed", "80", { unit_of_measurement: "%" });
+bambu("sensor.x1_carbon_heatbreak_fan", "heatbreak_fan_speed", "100", { unit_of_measurement: "%" });
+bambu("number.x1_carbon_nozzle_target", "target_nozzle_temperature", "220", { unit_of_measurement: "°C" });
+bambu("number.x1_carbon_bed_target", "target_bed_temperature", "55", { unit_of_measurement: "°C" });
 bambu("sensor.x1_carbon_aux_fan", "aux_fan_speed", "40", { unit_of_measurement: "%" });
 bambu("sensor.x1_carbon_chamber_fan", "chamber_fan_speed", "0", { unit_of_measurement: "%" });
 bambu("fan.x1_carbon_cooling_fan", "cooling_fan", "on", { percentage: 80 });
@@ -233,6 +236,10 @@ moon("chamber_temperature", "sensor", "Chamber Temperature", "47.2", { unit_of_m
 moon("filename", "sensor", "Filename", "fan_duct_v3.gcode");
 moon("filament_used", "sensor", "Filament Used", "4.21", { unit_of_measurement: "m" });
 moon("print_speed", "sensor", "Print Speed", "150", { unit_of_measurement: "mm/s" });
+moon("print_duration", "sensor", "Print Duration", "52", { unit_of_measurement: "min", device_class: "duration" });
+moon("fan_speed", "sensor", "Fan Speed", "60", { unit_of_measurement: "%" });
+moon("fan_speed_2", "number", "Fan Speed", "60", { unit_of_measurement: "%" });
+moon("hotend_fan_speed", "sensor", "Hotend Fan Speed", "100", { unit_of_measurement: "%" });
 moon("pause_print", "button", "Pause Print", "unknown");
 moon("resume_print", "button", "Resume Print", "unknown");
 moon("cancel_print", "button", "Cancel Print", "unknown");
@@ -253,11 +260,66 @@ prusa("sensor.prusa_mk4_heatbed_target_temperature", "heatbed_target_temperature
 prusa("sensor.prusa_mk4_filename", "filename", "cable_clip.bgcode");
 prusa("sensor.prusa_mk4_material", "material", "PETG");
 prusa("sensor.prusa_mk4_print_speed", "print_speed", "100", { unit_of_measurement: "%" });
+prusa("sensor.prusa_mk4_print_flow", "print_flow", "95", { unit_of_measurement: "%" });
+prusa("sensor.prusa_mk4_print_fan", "fan_print", "0", { unit_of_measurement: "rpm" });
+prusa("sensor.prusa_mk4_hotend_fan", "fan_hotend", "5200", { unit_of_measurement: "rpm" });
 prusa("button.prusa_mk4_pause_job", "pause_job", "unavailable");
 prusa("button.prusa_mk4_resume_job", "resume_job", "unknown");
 prusa("button.prusa_mk4_cancel_job", "cancel_job", "unknown");
 prusa("button.prusa_mk4_continue_job", "continue_job", "unavailable");
 prusa("camera.prusa_mk4_preview", "job_preview", "idle", { entity_picture: PREVIEW_CLIP });
+
+// Creality (custom, ha_creality_ws): a K2 Plus with one CFS box (each slot: filament, color and percent sensors).
+device("k2", "K2 Plus", "K2 Plus", "ha_creality_ws");
+const crea = (id, key, state, attributes = {}) => entity(id, "k2", "ha_creality_ws", key, state, attributes);
+crea("sensor.k2_plus_print_status", "print_status", "printing", { file: "/mnt/UDISK/printer_data/gcodes/cable_clip.gcode", paused_flag: false });
+crea("sensor.k2_plus_print_progress", "print_progress", "34", { unit_of_measurement: "%" });
+crea("sensor.k2_plus_print_time_left", "print_left_time", "4980", { unit_of_measurement: "s", device_class: "duration" });
+crea("sensor.k2_plus_print_job_time", "print_job_time", "2580", { unit_of_measurement: "s", device_class: "duration" });
+crea("sensor.k2_plus_working_layer", "current_layer", "57");
+crea("sensor.k2_plus_total_layers", "total_layers", "168");
+crea("sensor.k2_plus_nozzle_temperature", "nozzle_temperature", "219.6", { unit_of_measurement: "°C" });
+crea("number.k2_plus_nozzle_target", "nozzle_target", "220", { unit_of_measurement: "°C" });
+crea("sensor.k2_plus_bed_temperature", "bed_temperature", "60.1", { unit_of_measurement: "°C" });
+crea("number.k2_plus_bed_target", "bed_target", "60", { unit_of_measurement: "°C" });
+crea("sensor.k2_plus_chamber_temperature", "chamber_temperature", "38.4", { unit_of_measurement: "°C" });
+crea("number.k2_plus_chamber_target", "chamber_target", "0", { unit_of_measurement: "°C" });
+crea("sensor.k2_plus_used_material_length", "used_material_length", "3.84", { unit_of_measurement: "m" });
+crea("sensor.k2_plus_print_speed", "real_time_speed", "214", { unit_of_measurement: "mm/s" });
+crea("sensor.k2_plus_feedrate", "feedrate_pct", "100", { unit_of_measurement: "%" });
+crea("number.k2_plus_print_tuning", "print_tuning_pct", "130", { unit_of_measurement: "%" });
+crea("sensor.k2_plus_flowrate", "flowrate_pct", "100", { unit_of_measurement: "%" });
+crea("number.k2_plus_flow_rate", "flow_rate_pct", "100", { unit_of_measurement: "%" });
+crea("sensor.k2_plus_expected_material_weight", "expected_material_weight", "18.6", { unit_of_measurement: "g" });
+crea("sensor.k2_plus_filament_status", "filament_status", "normal");
+crea("sensor.k2_plus_current_object", "current_object", "clip_2.stl");
+crea("camera.k2_plus_printer_camera", "printer_camera", "idle", { entity_picture: CAMERA_VIEW });
+crea("image.k2_plus_current_print_preview", "current_print_preview", at(-43), { entity_picture: PREVIEW_CLIP });
+crea("light.k2_plus_light", "light", "on");
+crea("button.k2_plus_pause_print", "pause_print", "unknown");
+crea("button.k2_plus_resume_print", "resume_print", "unavailable");
+crea("button.k2_plus_stop_print", "stop_print", "unknown");
+crea("fan.k2_plus_model_fan", "model_fan", "on", { percentage: 80 });
+crea("fan.k2_plus_side_fan", "side_fan", "off", { percentage: 0 });
+crea("fan.k2_plus_case_fan", "case_fan", "on", { percentage: 40 });
+crea("sensor.k2_plus_cfs_box_1_temp", "cfs_box_temp", "26.3", { unit_of_measurement: "°C", box_id: 1 });
+crea("sensor.k2_plus_cfs_box_1_humidity", "cfs_box_humidity", "31", { unit_of_measurement: "%", box_id: 1 });
+const CFS = [
+  ["Hyper PLA", "PLA", "#1e1e1e", 72, 1],
+  ["Hyper PLA", "PLA", "#f2f2f2", 45, 0],
+  ["CR-PETG", "PETG", "#2a7bd4", 88, 0],
+  null,
+];
+CFS.forEach((f, i) => {
+  const attrs = f ? { vendor: "Creality", type: f[1], name: f[0], color_hex: f[2], selected: f[4], box_id: 1, slot_id: i } : {};
+  const slot = `sensor.k2_plus_cfs_box_1_slot_${i + 1}`;
+  crea(`${slot}_filament`, "cfs_slot_filament", f ? f[0] : "-", attrs);
+  crea(`${slot}_color`, "cfs_slot_color", f ? f[2] : "unknown", attrs);
+  crea(`${slot}_percent`, "cfs_slot_percent", f ? f[3] : "0", { unit_of_measurement: "%", ...attrs });
+});
+crea("sensor.k2_plus_cfs_external_filament", "cfs_ext_filament", "-");
+crea("sensor.k2_plus_cfs_external_color", "cfs_ext_color", "unknown");
+crea("sensor.k2_plus_cfs_external_percent", "cfs_ext_percent", "0", { unit_of_measurement: "%" });
 
 // State overrides for the animated states of the X1 Carbon (one GIF each).
 const s = (id, state, attributes) => ({ [id]: { ...states[id], state: String(state), ...(attributes ? { attributes: { ...states[id].attributes, ...attributes } } : {}) } });
