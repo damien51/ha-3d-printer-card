@@ -113,6 +113,22 @@ export const fmtClock = (ms, locale, hass) => {
   return dtf(locale, opts).format(ms);
 };
 
+// Tone of a temperature, read in °C: at its target (within 2°), heating or cooling towards it, else warm or cool
+// (35° for a chamber, 45° for a nozzle or a bed).
+export const temperatureTone = (s, target, key) => {
+  const celsius = (state) => {
+    const v = num(state);
+    return v !== null && state.attributes?.unit_of_measurement === "°F" ? (v - 32) / 1.8 : v;
+  };
+  const current = celsius(s);
+  const goal = celsius(target);
+  if (current === null) return "thermal";
+  if (goal !== null && goal > 0) {
+    return Math.abs(current - goal) <= 2 ? "thermal at-goal" : "thermal warm";
+  }
+  return current >= (key === "chamber" ? 35 : 45) ? "thermal warm" : "thermal cool";
+};
+
 // Temperature value, rounded, in the unit of its sensor.
 export const fmtTemp = (s, locale) => {
   const v = num(s);

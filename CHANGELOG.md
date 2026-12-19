@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.0 - 2026-12-19
+
+### Features
+- New `camera_layout` option: `wide` shows the camera of a printer drawn as itself in a 16:9 frame across the card, the temperatures in its bottom corners and the AMS / CFS in use and the Wi-Fi signal under it (`window`, the default, keeps it through the printer's window). A press on the wide camera opens it.
+- Bambu Lab AMS: slots labelled A1…D4, the slot in use highlighted, a gauge of the filament left, and an unknown remaining amount no longer shown as 0 %.
+- Folded sections sum themselves up: the AMS slots as dots (and the number of units), the weight and length of the print job, the objects left.
+- Temperature tiles and pills coloured by state (at the target, heating, warm, cool), fan tiles tinted with their speed.
+- HMS errors: the full message in the alert under the progress, a press opens the HMS sensor; the health line shows the printer only when offline.
+- Speed profile: a locked profile line in place of disabled buttons when the printer takes no change.
+
 ## 1.8.0 - 2026-12-14
 
 ### Features
